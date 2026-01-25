@@ -105,7 +105,7 @@ def libraries = [
   jakartaAnnotation   : 'jakarta.annotation:jakarta.annotation-api:1.3.5',
   jakartaInject       : 'jakarta.inject:jakarta.inject-api:1.0.5',
   jakartaMail         : 'jakarta.mail:jakarta.mail-api:2.1.5',
-  jakartaTransaction  : 'jakarta.transaction:jakarta.transaction-api:1.3.3',
+  jakartaTransaction  : 'jakarta.transaction:jakarta.transaction-api:2.0.1',
   javassist           : 'org.javassist:javassist:3.30.2-GA',
   jaxbBom             : 'org.glassfish.jaxb:jaxb-bom:4.0.6',
   jaxen               : 'jaxen:jaxen:2.0.0',
