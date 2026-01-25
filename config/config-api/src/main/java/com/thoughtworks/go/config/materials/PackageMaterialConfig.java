@@ -1,0 +1,239 @@
+/*
+ * Copyright Thoughtworks, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package com.thoughtworks.go.config.materials;
+
+import com.thoughtworks.go.config.*;
+import com.thoughtworks.go.domain.packagerepository.PackageDefinition;
+import com.thoughtworks.go.domain.packagerepository.PackageRepository;
+
+import java.util.Map;
+import java.util.Objects;
+
+import static org.apache.commons.lang3.StringUtils.isBlank;
+import static org.apache.commons.lang3.StringUtils.isEmpty;
+
+@ConfigTag(value = "package")
+public class PackageMaterialConfig extends AbstractMaterialConfig {
+    public static final String TYPE = "PackageMaterial";
+    public static final String PACKAGE_ID = "packageId";
+
+    @ConfigAttribute(value = "ref")
+    private String packageId;
+
+    @IgnoreTraversal
+    @ConfigReferenceElement(referenceAttribute = "ref", referenceCollection = "packages")
+    private PackageDefinition packageDefinition;
+
+    public PackageMaterialConfig() {
+        super(TYPE);
+    }
+
+    public PackageMaterialConfig(String packageId) {
+        this();
+        this.packageId = packageId;
+    }
+
+    public PackageMaterialConfig(CaseInsensitiveString name, String packageId, PackageDefinition packageDefinition) {
+        super(TYPE);
+        this.name = name;
+        this.packageId = packageId;
+        this.packageDefinition = packageDefinition;
+    }
+
+    public String getPackageId() {
+        return packageId;
+    }
+
+    public void setPackageId(String packageId) {
+        this.packageId = packageId;
+    }
+
+    public String getPluginId() {
+        return getPackageDefinition().getRepository().getPluginConfiguration().getId();
+    }
+
+    public PackageDefinition getPackageDefinition() {
+        return packageDefinition;
+    }
+
+    @Override
+    public String toString() {
+        return String.format("'PackageMaterial{%s}'", getLongDescription());
+    }
+
+    @Override
+    public String getFingerprint() {
+        if (packageDefinition == null) {
+            return null;
+        }
+        return packageDefinition.getFingerprint(FINGERPRINT_DELIMITER);
+    }
+
+    @Override
+    protected void appendCriteria(Map<String, Object> parameters) {
+        parameters.put("fingerprint", getFingerprint());
+    }
+
+    @Override
+    protected void appendPipelineUniqueCriteria(Map<String, Object> basicCriteria) {
+        //do nothing
+    }
+
+    @Override
+    protected void validateConcreteMaterial(ValidationContext validationContext) {
+        if (isBlank(packageId)) {
+            addError(PACKAGE_ID, "Please select a repository and package");
+        }
+    }
+
+    @Override
+    protected void validateExtras(ValidationContext validationContext) {
+        if (!isBlank(packageId)) {
+            PackageRepository packageRepository = validationContext.findPackageById(packageId);
+            if (packageRepository == null) {
+                addError(PACKAGE_ID, String.format("Could not find repository for given package id:[%s]", packageId));
+            } else if (!packageRepository.doesPluginExist()) {
+                addError(PACKAGE_ID, String.format("Could not find plugin for given package id:[%s].", packageId));
+            }
+        }
+    }
+
+    @Override
+    public String getFolder() {
+        return null;
+    }
+
+    @Override
+    public Filter filter() {
+        return new Filter() {
+
+            @Override
+            public boolean shouldNeverIgnore() {
+                return true;
+            }
+        };
+    }
+
+    @Override
+    public boolean isInvertFilter() {
+        return false;
+    }
+
+    @Override
+    public boolean matches(String name, String regex) {
+        return false;
+    }
+
+    @Override
+    public CaseInsensitiveString getName() {
+        if ((name == null || isEmpty(name.toString())) && packageDefinition != null) {
+            return new CaseInsensitiveString(getPackageDefinition().getRepository().getName() + "_" + packageDefinition.getName());
+        } else {
+            return name;
+        }
+    }
+
+    @Override
+    public String getDescription() {
+        return getDisplayName();
+    }
+
+    @Override
+    public String getTypeForDisplay() {
+        return "Package";
+    }
+
+    @Override
+    public String getDisplayName() {
+        return (name == null || name.isEmpty()) && getPackageDefinition().getRepository().getName() == null ? getUriForDisplay() : getName().toString();
+    }
+
+    @Override
+    public String getUriForDisplay() {
+        return packageDefinition.getConfigForDisplay();
+    }
+
+    @Override
+    public boolean isAutoUpdate() {
+        return packageDefinition.isAutoUpdate();
+    }
+
+    @Override
+    public void setAutoUpdate(boolean autoUpdate) {
+        packageDefinition.setAutoUpdate(autoUpdate);
+    }
+
+    @Override
+    public String getLongDescription() {
+        return getUriForDisplay();
+    }
+
+    public void setPackageDefinition(PackageDefinition packageDefinition) {
+        this.packageDefinition = packageDefinition;
+        if (packageDefinition != null) {
+            this.packageId = packageDefinition.getId();
+        } else{
+            this.packageId = null;
+        }
+    }
+
+    @Override
+    public boolean equals(Object o) {
+        if (this == o) {
+            return true;
+        }
+        if (o == null || getClass() != o.getClass()) {
+            return false;
+        }
+
+        PackageMaterialConfig that = (PackageMaterialConfig) o;
+
+        return Objects.equals(packageDefinition, that.packageDefinition) &&
+            super.equals(that);
+    }
+
+    @Override
+    public int hashCode() {
+        int result = super.hashCode();
+        result = 31 * result + (packageId != null ? packageId.hashCode() : 0);
+        return result;
+    }
+
+    @SuppressWarnings("unchecked")
+    @Override
+    public void setConfigAttributes(Object attributes) {
+        if (attributes == null) {
+            return;
+        }
+        super.setConfigAttributes(attributes);
+        Map<String, String> map = (Map<String, String>) attributes;
+        this.packageId = map.get(PACKAGE_ID);
+    }
+
+    @Override
+    public void validateNameUniqueness(Map<CaseInsensitiveString, AbstractMaterialConfig> map) {
+        if (isBlank(packageId)) {
+            return;
+        }
+        if (map.containsKey(new CaseInsensitiveString(packageId))) {
+            AbstractMaterialConfig material = map.get(new CaseInsensitiveString(packageId));
+            material.addError(PACKAGE_ID, "Duplicate package material detected!");
+            addError(PACKAGE_ID, "Duplicate package material detected!");
+        } else {
+            map.put(new CaseInsensitiveString(packageId), this);
+        }
+    }
+}

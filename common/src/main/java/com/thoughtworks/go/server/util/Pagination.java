@@ -1,0 +1,291 @@
+/*
+ * Copyright Thoughtworks, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package com.thoughtworks.go.server.util;
+
+import org.jetbrains.annotations.Nullable;
+
+import java.util.*;
+
+public class Pagination {
+    public static final Pagination ONE_ITEM = new Pagination(0, 1, 1);
+
+    private static final int DEFAULT_PER_PAGE = 10;
+    private static final int MAXIMUM_PER_PAGE = 300;
+
+    private static final int NUMBER_OF_NEIGHBOURS = 2;
+
+    private final int pageSize;
+    private final int offset;
+    private final int total;
+
+    private Pagination(int offset, int total, int pageSize) {
+        this.pageSize = defaultIfZero(pageSize);
+        this.offset = offset;
+        this.total = total;
+    }
+
+    public static Pagination pageByItemNumber(int currentItem, int totalCount, int pageSize) {
+        return new Pagination((currentItem / pageSize) * pageSize, totalCount, pageSize);
+    }
+
+    public static Pagination pageByOffset(int offset, int total, int pageSize) {
+        return new Pagination(offset, total, pageSize);
+    }
+
+    public static Pagination pageByOffsetNullSafe(@Nullable Integer offset, @Nullable Integer total, @Nullable Integer pageSize) {
+        return new Pagination(offset == null ? 0 : offset, total == null ? 0 : total, pageSize == null ? DEFAULT_PER_PAGE : pageSize);
+    }
+
+    public static Pagination pageByOffsetUnknownTotal(int offset, int pageSize) {
+        return pageByOffset(offset, 0, pageSize);
+    }
+
+    public static Pagination pageByNumber(int pageNumber, int total, int pageSize) {
+        return new Pagination((pageNumber - 1) * pageSize, total, pageSize);
+    }
+
+    private int defaultIfZero(int v) {
+        if (v > MAXIMUM_PER_PAGE) {
+            throw new RuntimeException("The max number of perPage is [" + MAXIMUM_PER_PAGE + "].");
+        }
+        return v == 0 ? DEFAULT_PER_PAGE : v;
+    }
+
+    public int getPageSize() {
+        return pageSize;
+    }
+
+    public int getOffset() {
+        return offset;
+    }
+
+    public int getTotal() {
+        return total;
+    }
+
+    public Map<String, Object> toJsonMap() {
+        Map<String, Object> json = new LinkedHashMap<>();
+        json.put("count", total);
+        json.put("start", offset);
+        json.put("perPage", pageSize);
+        return json;
+    }
+
+    @Override
+    public boolean equals(Object o) {
+        if (o == null || getClass() != o.getClass()) {
+            return false;
+        }
+        Pagination that = (Pagination) o;
+        return pageSize == that.pageSize && offset == that.offset && total == that.total;
+    }
+
+    @Override
+    public int hashCode() {
+        return Objects.hash(pageSize, offset, total);
+    }
+
+    public int getCurrentPage() {
+        return offset / pageSize + 1;
+    }
+
+    public int getTotalPages() {
+        return total / pageSize;
+    }
+
+    public int getPreviousPage() {
+        return getCurrentPage() - 1;
+    }
+
+    public int getPreviousOffset() {
+        return (getPreviousPage() - 1) * pageSize;
+    }
+
+    public int getNextPage() {
+        return getCurrentPage() + 1;
+    }
+
+    public int getNextOffset() {
+        return (getNextPage() - 1) * pageSize;
+    }
+
+    public boolean hasNextPage() {
+        return offset + pageSize <= total;
+    }
+
+    public boolean hasPreviousPage() {
+        return offset - pageSize >= 0;
+    }
+
+    @Override
+    public String toString() {
+        return "Pagination{" +
+            "pageSize=" + pageSize +
+            ", offset=" + offset +
+            ", total=" + total +
+            '}';
+    }
+
+    public int getFirstPage() {
+        return 1;
+    }
+
+    public int getLastPage() {
+        return (total - 1) / pageSize + 1;
+    }
+
+    public List<PageNumber> getPages() {
+        List<PageNumber> pages = new ArrayList<>();
+        if (getCurrentPage() > getFirstPage()) {
+            pages.add(new PageNumber(getCurrentPage() - 1, "prev"));
+        }
+        if (getLastPage() < showAllPagesThreshold()) {
+            for (int i = 1; i <= getLastPage(); i++) {
+                addPage(pages, i);
+            }
+        } else {
+            if (getCurrentPage() <= endLength()) {
+                for (int i = 1; i <= getCurrentPage() + NUMBER_OF_NEIGHBOURS; i++) {
+                    addPage(pages, i);
+                }
+                pages.add(PageNumber.DOTS);
+                addPage(pages, getLastPage());
+            } else if (getCurrentPage() > getLastPage() - endLength()) {
+                addPage(pages, getFirstPage());
+                pages.add(PageNumber.DOTS);
+                for (int i = getCurrentPage() - NUMBER_OF_NEIGHBOURS; i <= getLastPage(); i++) {
+                    addPage(pages, i);
+                }
+            } else {
+                addPage(pages, getFirstPage());
+                pages.add(PageNumber.DOTS);
+                for (int i = getCurrentPage() - NUMBER_OF_NEIGHBOURS; i <= getCurrentPage() + NUMBER_OF_NEIGHBOURS; i++) {
+                    addPage(pages, i);
+                }
+                pages.add(PageNumber.DOTS);
+                addPage(pages, getLastPage());
+            }
+        }
+        if (getLastPage() > getCurrentPage()) {
+            pages.add(new PageNumber(getCurrentPage() + 1, "next"));
+        }
+
+        return pages;
+    }
+
+    private void addPage(List<PageNumber> pages, int i) {
+        pages.add(new PageNumber(i, i == getCurrentPage()));
+    }
+
+    private int showAllPagesThreshold() {
+        return endLength() + 5;
+    }
+
+    private int endLength() {
+        return NUMBER_OF_NEIGHBOURS * 2;
+    }
+
+    public static PageNumber page(int i) {
+        return new PageNumber(i);
+    }
+
+    public static PageNumber page(int i, String label) {
+        return new PageNumber(i, label);
+    }
+
+    public static PageNumber currentPage(int i) {
+        return new PageNumber(i, true);
+    }
+
+    public static class PageNumber {
+        public static final PageNumber DOTS = new PageNumber(-1, "...") {
+            @Override
+            public String toString() {
+                return "...";
+            }
+
+            @Override
+            public boolean isDots() {
+                return true;
+            }
+        };
+
+        private final int page;
+        private final String label;
+        private boolean current;
+
+        public PageNumber(int page) {
+            this(page, String.valueOf(page));
+        }
+
+        public PageNumber(int page, String label) {
+            this.page = page;
+            this.label = label;
+        }
+
+        public PageNumber(int page, boolean current) {
+            this(page);
+            this.current = current;
+        }
+
+        public boolean isDots() {
+            return false;
+        }
+
+        public String getLabel() {
+            return label;
+        }
+
+        public int getNumber() {
+            return page;
+        }
+
+        public boolean isCurrent() {
+            return current;
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            if (this == o) {
+                return true;
+            }
+            if (o == null || getClass() != o.getClass()) {
+                return false;
+            }
+
+            PageNumber that = (PageNumber) o;
+
+            return current == that.current &&
+                page == that.page &&
+                Objects.equals(label, that.label);
+        }
+
+        @Override
+        public int hashCode() {
+            int result = page;
+            result = 31 * result + (label != null ? label.hashCode() : 0);
+            result = 31 * result + (current ? 1 : 0);
+            return result;
+        }
+
+        @Override
+        public String toString() {
+            return page +
+                "(" + label + ')'
+                + (current ? "current" : "");
+        }
+    }
+}

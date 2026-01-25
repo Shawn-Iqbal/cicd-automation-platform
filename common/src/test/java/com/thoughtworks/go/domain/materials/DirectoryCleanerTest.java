@@ -1,0 +1,188 @@
+/*
+ * Copyright Thoughtworks, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package com.thoughtworks.go.domain.materials;
+
+import com.thoughtworks.go.util.TempDirUtils;
+import com.thoughtworks.go.util.command.InMemoryStreamConsumer;
+import com.thoughtworks.go.util.command.ProcessOutputStreamConsumer;
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.io.File;
+import java.io.IOException;
+import java.nio.file.Path;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+public class DirectoryCleanerTest {
+    private File baseFolder;
+    private DirectoryCleaner cleaner;
+    private InMemoryStreamConsumer consumer;
+
+    @BeforeEach
+    public void createBaseDirectory(@TempDir Path tempDir) throws IOException {
+        consumer = ProcessOutputStreamConsumer.inMemoryConsumer();
+        baseFolder = TempDirUtils.createTempDirectoryIn(tempDir, "directoryCleaner").toFile();
+        cleaner = new DirectoryCleaner(baseFolder, consumer);
+    }
+
+    @Test
+    public void shouldDoNothingIfDirectoryIsEmpty() {
+        cleaner.allowed("non-existent");
+        cleaner.clean();
+
+        assertThat(baseFolder.exists()).isTrue();
+    }
+
+    @Test
+    public void shouldNotCleanSvnDestIfExternalIsEnabled() {
+        File svnDest = new File(baseFolder, "test1");
+        File shouldExist = new File(svnDest, "shouldExist");
+        shouldExist.mkdirs();
+
+        File svnExternal = new File(baseFolder, "test1/external");
+        svnExternal.mkdirs();
+
+        cleaner.allowed("test1", "test1/subdir");
+        cleaner.clean();
+
+        assertThat(svnDest.exists()).isTrue();
+        assertThat(shouldExist.exists()).isTrue();
+    }
+
+    @Test
+    public void shouldKeepMaterialFolderIfItContainsOtherMaterials() {
+        File material1 = mkdirDir(baseFolder, "material1");
+        File dirOfMaterial1 = mkdirDir(material1, "dirOfMaterial1");
+        File material2 = mkdirDir(material1, "material2");
+        File oldMaterial3 = mkdirDir(baseFolder, "oldMaterial3");
+
+        cleaner.allowed("material1", "material1/material2");
+        cleaner.clean();
+
+        assertThat(material1.exists()).isTrue();
+        assertThat(dirOfMaterial1.exists()).isTrue();
+        assertThat(material2.exists()).isTrue();
+        assertThat(oldMaterial3.exists()).isFalse();
+    }
+
+    private File mkdirDir(File root, String dir) {
+        File directory = new File(root, dir);
+        directory.mkdir();
+        return directory;
+    }
+
+    @Test
+    public void shouldRemoveExtraDirectoriesInRootFolder() {
+        File notAllowed = new File(baseFolder, "notAllowed");
+        notAllowed.mkdirs();
+
+        cleaner.allowed("allowed");
+        cleaner.clean();
+
+        assertThat(baseFolder.exists()).isTrue();
+        assertThat(notAllowed.exists()).isFalse();
+    }
+
+    @Test
+    public void shouldNotRemoveAllowedDirectoriesInRootFolder() {
+        File allowedFolder = new File(baseFolder, "allowed");
+        allowedFolder.mkdir();
+
+        cleaner.allowed("allowed");
+        cleaner.clean();
+
+        assertThat(baseFolder.exists()).isTrue();
+        assertThat(allowedFolder.exists()).isTrue();
+    }
+
+    @Test
+    public void shouldNotRemoveAllowedDirectoriesInSubfolder() {
+        File allowedFolder = new File(baseFolder, "subfolder/allowed");
+        allowedFolder.mkdirs();
+
+        cleaner.allowed("subfolder/allowed");
+        cleaner.clean();
+
+        assertThat(baseFolder.exists()).isTrue();
+        assertThat(allowedFolder.getParentFile().exists()).isTrue();
+        assertThat(allowedFolder.exists()).isTrue();
+    }
+
+    @Test
+    public void shouldRemoveNotAllowedDirectoriesInSubfolder() {
+        File allowedFolder = new File(baseFolder, "subfolder/allowed");
+        allowedFolder.mkdirs();
+        File notAllowedFolder = new File(baseFolder, "subfolder/notAllowed");
+        notAllowedFolder.mkdirs();
+
+        cleaner.allowed("subfolder/allowed");
+        cleaner.clean();
+
+        assertThat(baseFolder.exists()).isTrue();
+        assertThat(allowedFolder.getParentFile().exists()).isTrue();
+        assertThat(notAllowedFolder.exists()).isFalse();
+    }
+
+    @Test
+    public void shouldDoNothingIfSubdirectoryDoesNotExist() {
+        File allowedFolder = new File(baseFolder, "subfolder/allowed");
+
+        cleaner.allowed("subfolder/allowed");
+        cleaner.clean();
+
+        assertThat(baseFolder.exists()).isTrue();
+        assertThat(allowedFolder.exists()).isFalse();
+    }
+
+    @Test
+    public void shouldNotRemoveAnythingIfNoAllowedWasSet() {
+        File allowedFolder = new File(baseFolder, "subfolder/allowed");
+        allowedFolder.mkdirs();
+
+        cleaner.clean();
+
+        assertThat(baseFolder.exists()).isTrue();
+        assertThat(allowedFolder.exists()).isTrue();
+    }
+
+    @Test
+    public void shouldNotProcessFilesOutsideTheBaseFolder() {
+        try {
+            cleaner.allowed("/../..");
+            Assertions.fail("Should not allow file outside the baseDirectory");
+        } catch (Exception e) {
+            assertThat(e.getMessage()).contains("Folder " + new File(baseFolder, "/../..").getAbsolutePath() + " is outside the base folder");
+        }
+    }
+
+    @Test
+    public void shouldReportDeletingFiles() {
+        File allowedFolder = new File(baseFolder, "subfolder/allowed");
+        allowedFolder.mkdirs();
+
+        File notAllowedFolder = new File(baseFolder, "subfolder/notallowed");
+        notAllowedFolder.mkdirs();
+
+        cleaner.allowed("subfolder/allowed");
+        cleaner.clean();
+
+        assertThat(consumer.getStdOut()).contains("Deleting folder " + notAllowedFolder.getPath());
+        assertThat(consumer.getStdOut()).contains("Keeping folder " + allowedFolder.getPath());
+    }
+}

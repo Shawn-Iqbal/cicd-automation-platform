@@ -1,0 +1,301 @@
+/*
+ * Copyright Thoughtworks, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package com.thoughtworks.go.config;
+
+import com.thoughtworks.go.config.remote.ConfigOrigin;
+import com.thoughtworks.go.config.remote.ConfigOriginTraceable;
+import com.thoughtworks.go.domain.ConfigErrors;
+import com.thoughtworks.go.domain.config.Admin;
+
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+
+import static org.apache.commons.lang3.StringUtils.isBlank;
+
+@ConfigTag("authorization")
+public class Authorization implements Validatable, ParamsAttributeAware, ConfigOriginTraceable {
+    @ConfigSubtag
+    private ViewConfig viewConfig = new ViewConfig();
+
+    @ConfigSubtag
+    private OperationConfig operationConfig = new OperationConfig();
+
+    @ConfigSubtag
+    private AdminsConfig adminsConfig = new AdminsConfig();
+
+    @ConfigAttribute(value = "allGroupAdminsAreViewers")
+    private boolean allowGroupAdmins = true;
+
+    private final ConfigErrors configErrors = new ConfigErrors();
+    public static final String NAME = "name";
+    public static final String ALLOW_GROUP_ADMINS = "allowGroupAdmins";
+    public static final String PRIVILEGES = "privileges";
+    public static final String VALUE = "value";
+    public static final String TYPE = "type";
+
+    private ConfigOrigin origin;
+
+    @Override
+    public ConfigOrigin getOrigin() {
+        return origin;
+    }
+
+    @Override
+    public void setOrigins(ConfigOrigin origins) {
+        origin = origins;
+    }
+
+    public enum UserType {
+        USER {
+            @Override
+            public Admin makeUser(String name) {
+                return new AdminUser(new CaseInsensitiveString(name));
+            }
+        },
+        ROLE {
+            @Override
+            public Admin makeUser(String name) {
+                return new AdminRole(new CaseInsensitiveString(name));
+            }
+        };
+
+        abstract public Admin makeUser(String name);
+    }
+
+    public enum PrivilegeType {
+        ADMIN {
+            @Override
+            public AdminsConfig group(Authorization authorization) {
+                return authorization.getAdminsConfig();
+            }
+        },
+        OPERATE {
+            @Override
+            public AdminsConfig group(Authorization authorization) {
+                return authorization.getOperationConfig();
+            }
+        },
+        VIEW {
+            @Override
+            public AdminsConfig group(Authorization authorization) {
+                return authorization.getViewConfig();
+            }
+        };
+
+        abstract public AdminsConfig group(Authorization authorization);
+    }
+
+    public enum PrivilegeState {
+        ON {
+            @Override
+            public void apply(AdminsConfig adminsConfig, Admin userOrRole) {
+                adminsConfig.add(userOrRole);
+            }
+        },
+        OFF,
+        DISABLED;
+
+        public void apply(AdminsConfig adminsConfig, Admin userOrRole) {
+        }
+    }
+
+    public Authorization() {
+    }
+
+    public Authorization(ViewConfig viewConfig, OperationConfig operationConfig, AdminsConfig adminsConfig) {
+        this.viewConfig = viewConfig;
+        this.operationConfig = operationConfig;
+        this.adminsConfig = adminsConfig;
+    }
+
+    public Authorization(ViewConfig viewConfig) {
+        this.viewConfig = viewConfig;
+    }
+
+    public Authorization(OperationConfig operationConfig) {
+        this.operationConfig = operationConfig;
+    }
+
+    public Authorization(AdminsConfig adminsConfig) {
+        this.adminsConfig = adminsConfig;
+    }
+
+    public Authorization(OperationConfig operationConfig, ViewConfig viewConfig) {
+        this.operationConfig = operationConfig;
+        this.viewConfig = viewConfig;
+    }
+
+    public ViewConfig getViewConfig() {
+        return viewConfig;
+    }
+
+    public AdminsConfig getOperationConfig() {
+        return operationConfig;
+    }
+
+    public boolean hasViewPermission(final CaseInsensitiveString username, UserRoleMatcher userRoleMatcher) {
+        return viewConfig.hasUser(username, userRoleMatcher);
+    }
+
+    public boolean hasOperationPermissionDefined() {
+        return !operationConfig.equals(new OperationConfig());
+    }
+
+    public boolean hasViewPermissionDefined() {
+        return !viewConfig.equals(new ViewConfig());
+    }
+
+    public boolean hasOperatePermission(final CaseInsensitiveString username, UserRoleMatcher userRoleMatcher) {
+        return operationConfig.hasUser(username, userRoleMatcher);
+    }
+
+    public boolean hasAdminsDefined() {
+        return !adminsConfig.equals(new AdminsConfig());
+    }
+
+    public boolean isUserAnAdmin(final CaseInsensitiveString userName, List<Role> memberRoles) {
+        return adminsConfig.isAdmin(new AdminUser(userName), memberRoles);
+    }
+
+    public boolean isViewUser(final CaseInsensitiveString username, List<Role> memberRoles) {
+        return viewConfig.isAdmin(new AdminUser(username), memberRoles);
+    }
+
+    public boolean hasAdminOrViewPermissions(final CaseInsensitiveString userName, List<Role> memberRoles) {
+        return isUserAnAdmin(userName, memberRoles) || isViewUser(userName, memberRoles);
+    }
+
+    public AdminsConfig getAdminsConfig() {
+        return adminsConfig;
+    }
+
+    public void setAdminsConfig(AdminsConfig adminsConfig) {
+        this.adminsConfig = adminsConfig;
+    }
+
+    public void setViewConfig(ViewConfig viewConfig) {
+        this.viewConfig = viewConfig;
+    }
+
+    public void setOperationConfig(OperationConfig operationConfig) {
+        this.operationConfig = operationConfig;
+    }
+
+    public void setAllowGroupAdmins(boolean allowGroupAdmins) {
+        this.allowGroupAdmins = allowGroupAdmins;
+    }
+
+    public boolean isAllowGroupAdmins() {
+        return allowGroupAdmins;
+    }
+
+
+    public void validateTree(ValidationContext validationContext) {
+        for (Admin admin : getAdminsConfig()) {
+            admin.validate(validationContext);
+            this.getAdminsConfig().errors().addAll(admin.errors());
+        }
+        for (Admin admin : getViewConfig()) {
+            admin.validate(validationContext);
+            this.getViewConfig().errors().addAll(admin.errors());
+        }
+
+        for (Admin admin : getOperationConfig()) {
+            admin.validate(validationContext);
+            this.getOperationConfig().errors().addAll(admin.errors());
+        }
+    }
+
+    @Override
+    public void validate(ValidationContext validationContext) {
+    }
+
+    @Override
+    public ConfigErrors errors() {
+        return configErrors;
+    }
+
+    public List<ConfigErrors> getAllErrors() {
+        return ErrorCollector.getAllErrors(this);
+    }
+
+    @Override
+    public void addError(String fieldName, String message) {
+        configErrors.add(fieldName, message);
+    }
+
+    @SuppressWarnings({"unchecked"})
+    @Override
+    public void setConfigAttributes(Object attributes) {
+        List<Map<String, Object>> attributeMap = (List<Map<String, Object>>) attributes;
+        for (Map<String, Object> userMap : attributeMap) {
+            String name = (String) userMap.get(NAME);
+            if (isBlank(name)) {
+                continue;
+            }
+            UserType type = UserType.valueOf((String) userMap.get(TYPE));
+            Admin admin = type.makeUser(name);
+            for (Map.Entry<String, String> privilegeEntry : ((List<Map<String, String>>) userMap.get(PRIVILEGES)).getFirst().entrySet()) {
+                PrivilegeType privilegeType = PrivilegeType.valueOf(privilegeEntry.getKey().toUpperCase());
+                AdminsConfig privilegeGroup = privilegeType.group(this);
+                PrivilegeState state = PrivilegeState.valueOf(privilegeEntry.getValue());
+                state.apply(privilegeGroup, admin);
+            }
+            //Give default view permission if no checkbox has been checked in the admin UI
+            if (!(adminsConfig.contains(admin) || operationConfig.contains(admin) || viewConfig.contains(admin))) {
+                viewConfig.add(admin);
+            }
+        }
+    }
+
+    @Override
+    public boolean equals(Object o) {
+        if (this == o) {
+            return true;
+        }
+        if (o == null || getClass() != o.getClass()) {
+            return false;
+        }
+
+        Authorization that = (Authorization) o;
+
+        return Objects.equals(adminsConfig, that.adminsConfig) &&
+            Objects.equals(operationConfig, that.operationConfig) &&
+            Objects.equals(viewConfig, that.viewConfig) &&
+            allowGroupAdmins == that.allowGroupAdmins;
+    }
+
+    @Override
+    public int hashCode() {
+        int result = viewConfig != null ? viewConfig.hashCode() : 0;
+        result = 31 * result + (operationConfig != null ? operationConfig.hashCode() : 0);
+        result = 31 * result + (adminsConfig != null ? adminsConfig.hashCode() : 0);
+        result = 31 * result + (allowGroupAdmins ? 1 : 0);
+        return result;
+    }
+
+    public void removeAllUsagesOfRole(Role role) {
+        adminsConfig.removeRole(role);
+        viewConfig.removeRole(role);
+        operationConfig.removeRole(role);
+    }
+
+    @Override
+    public String toString() {
+        return String.format("Authorization [view: %s] [operate: %s] [admins: %s] [allowGroupAdmins: %s]", viewConfig, operationConfig, adminsConfig, allowGroupAdmins);
+    }
+}

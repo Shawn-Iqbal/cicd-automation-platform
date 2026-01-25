@@ -1,0 +1,254 @@
+/*
+ * Copyright Thoughtworks, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package com.thoughtworks.go.domain;
+
+import com.thoughtworks.go.config.*;
+import com.thoughtworks.go.config.exceptions.EntityType;
+import com.thoughtworks.go.config.exceptions.RecordNotFoundException;
+import com.thoughtworks.go.config.exceptions.UnprocessableEntityException;
+import com.thoughtworks.go.config.materials.PackageMaterialConfig;
+import com.thoughtworks.go.config.materials.PluggableSCMMaterialConfig;
+import com.thoughtworks.go.domain.packagerepository.PackageDefinition;
+import com.thoughtworks.go.domain.packagerepository.PackageRepository;
+import com.thoughtworks.go.domain.scm.SCM;
+import com.thoughtworks.go.util.Pair;
+import org.jetbrains.annotations.NotNull;
+
+import java.util.*;
+
+@ConfigCollection(value = BasicPipelineConfigs.class)
+public class PipelineGroups extends BaseCollection<PipelineConfigs> implements Validatable {
+    private final ConfigErrors configErrors = new ConfigErrors();
+    private volatile Map<String, List<Pair<PipelineConfig, PipelineConfigs>>> packageToPipelineMap;
+    private volatile Map<String, List<Pair<PipelineConfig, PipelineConfigs>>> pluggableSCMMaterialToPipelineMap;
+
+    public PipelineGroups() {
+    }
+
+    public PipelineGroups(List<PipelineConfigs> pipelineConfigs) {
+        addPipelineConfigs(pipelineConfigs);
+    }
+
+    public PipelineGroups(PipelineConfigs... configses) {
+        addPipelineConfigs(Arrays.asList(configses));
+    }
+
+    private void addPipelineConfigs(List<PipelineConfigs> configses) {
+        this.addAll(configses);
+    }
+
+    public void update(String groupName, String pipelineName, PipelineConfig pipeline) {
+        for (PipelineConfigs pipelines : this) {
+            pipelines.update(groupName, pipeline, pipelineName);
+        }
+    }
+
+    public void addPipeline(String groupName, PipelineConfig pipeline) {
+        String sanitizedGroupName = BasicPipelineConfigs.sanitizedGroupName(groupName);
+        if (!this.hasGroup(sanitizedGroupName)) {
+            createNewGroup(sanitizedGroupName, pipeline);
+            return;
+        }
+        for (PipelineConfigs pipelines : this) {
+            if (pipelines.save(pipeline, sanitizedGroupName)) {
+                return;
+            }
+        }
+    }
+
+    public void addPipelineWithoutValidation(String groupName, PipelineConfig pipelineConfig) {
+        if (!this.hasGroup(groupName)) {
+            createNewGroup(groupName, pipelineConfig);
+        } else {
+            PipelineConfigs group = findGroup(groupName);
+            group.addWithoutValidation(pipelineConfig);
+        }
+    }
+
+    public void deletePipeline(PipelineConfig pipelineConfig) {
+        for (PipelineConfigs group : this) {
+            if (group.hasPipeline(pipelineConfig.name())) {
+                group.remove(pipelineConfig);
+                return;
+            }
+        }
+    }
+
+    private void createNewGroup(String sanitizedGroupName, PipelineConfig pipeline) {
+        PipelineConfigs configs = new BasicPipelineConfigs(pipeline);
+        configs.setGroup(sanitizedGroupName);
+        this.add(0, configs);
+    }
+
+    public @NotNull PipelineConfigs findGroup(String groupName) {
+        return findGroupOptional(groupName).orElseThrow(() -> new RecordNotFoundException(EntityType.PipelineGroup, groupName));
+    }
+
+    public @NotNull Optional<PipelineConfigs> findGroupOptional(String groupName) {
+        for (PipelineConfigs pipelines : this) {
+            if (pipelines.isNamed(groupName)) {
+                return Optional.of(pipelines);
+            }
+        }
+        return Optional.empty();
+    }
+
+    public boolean hasGroup(String groupName) {
+        return findGroupOptional(groupName).isPresent();
+    }
+
+    public void accept(PipelineGroupVisitor visitor) {
+        for (PipelineConfigs group : this) {
+            visitor.visit(group);
+        }
+    }
+
+    public String findGroupNameByPipeline(CaseInsensitiveString pipelineName) {
+        PipelineConfigs group = findGroupByPipeline(pipelineName);
+        return group == null ? null : group.getGroup();
+    }
+
+    public PipelineConfigs findGroupByPipeline(CaseInsensitiveString pipelineName) {
+        for (PipelineConfigs group : this) {
+            if (group.hasPipeline(pipelineName)) {
+                return group;
+            }
+        }
+        return null;
+    }
+
+    @Override
+    public void validate(ValidationContext validationContext) {
+        Map<String, PipelineConfigs> nameToConfig = new HashMap<>();
+        for (PipelineConfigs group : this) {
+            group.validateNameUniqueness(nameToConfig);
+        }
+        validatePipelineNameUniqueness();
+    }
+
+    public void validatePipelineNameUniqueness() {
+        List<PipelineConfig> visited = new ArrayList<>();
+        Map<CaseInsensitiveString, Set<String>> duplicates = new HashMap<>();
+        for (PipelineConfigs group : this) {
+            for (PipelineConfig pipeline : group) {
+                for (PipelineConfig visitedPipeline : visited) {
+                    if (visitedPipeline.name().equals(pipeline.name())) {
+                        duplicates.computeIfAbsent(pipeline.name(), k -> new HashSet<>())
+                            .addAll(List.of(
+                                pipeline.getOriginDisplayName(),
+                                visitedPipeline.getOriginDisplayName()
+                            ));
+                        pipeline.errors().remove(PipelineConfig.NAME);
+                        pipeline.addError(PipelineConfig.NAME, String.format("You have defined multiple pipelines named '%s'. Pipeline names must be unique. Source(s): %s", pipeline.name(), duplicates.get(pipeline.name())));
+                        visitedPipeline.errors().remove(PipelineConfig.NAME);
+                        visitedPipeline.addError(PipelineConfig.NAME, String.format("You have defined multiple pipelines named '%s'. Pipeline names must be unique. Source(s): %s", pipeline.name(), duplicates.get(pipeline.name())));
+                    }
+                }
+                visited.add(pipeline);
+            }
+        }
+    }
+
+    @Override
+    public ConfigErrors errors() {
+        return configErrors;
+    }
+
+    @Override
+    public void addError(String fieldName, String message) {
+        configErrors.add(fieldName, message);
+    }
+
+    public Map<String, List<Pair<PipelineConfig, PipelineConfigs>>> getPackageUsageInPipelines() {
+        if (packageToPipelineMap == null) {
+            synchronized (this) {
+                if (packageToPipelineMap == null) {
+                    packageToPipelineMap = new HashMap<>();
+                    for (PipelineConfigs pipelineConfigs : this) {
+                        for (PipelineConfig pipelineConfig : pipelineConfigs) {
+                            for (PackageMaterialConfig packageMaterialConfig : pipelineConfig.packageMaterialConfigs()) {
+                                String packageId = packageMaterialConfig.getPackageId();
+                                packageToPipelineMap.computeIfAbsent(packageId, k -> new ArrayList<>())
+                                    .add(new Pair<>(pipelineConfig, pipelineConfigs));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return packageToPipelineMap;
+    }
+
+    public boolean canDeletePackageRepository(PackageRepository packageRepository) {
+        Map<String, List<Pair<PipelineConfig, PipelineConfigs>>> packageUsageInPipelines = getPackageUsageInPipelines();
+        for (PackageDefinition packageDefinition : packageRepository.getPackages()) {
+            if (packageUsageInPipelines.containsKey(packageDefinition.getId())) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    public Map<String, List<Pair<PipelineConfig, PipelineConfigs>>> getPluggableSCMMaterialUsageInPipelines() {
+        if (pluggableSCMMaterialToPipelineMap == null) {
+            synchronized (this) {
+                if (pluggableSCMMaterialToPipelineMap == null) {
+                    pluggableSCMMaterialToPipelineMap = new HashMap<>();
+                    for (PipelineConfigs pipelineConfigs : this) {
+                        for (PipelineConfig pipelineConfig : pipelineConfigs) {
+                            for (PluggableSCMMaterialConfig pluggableSCMMaterialConfig : pipelineConfig.pluggableSCMMaterialConfigs()) {
+                                String scmId = pluggableSCMMaterialConfig.getScmId();
+                                pluggableSCMMaterialToPipelineMap.computeIfAbsent(scmId, k -> new ArrayList<>())
+                                    .add(new Pair<>(pipelineConfig, pipelineConfigs));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return pluggableSCMMaterialToPipelineMap;
+    }
+
+    public boolean canDeletePluggableSCMMaterial(SCM scmConfig) {
+        Map<String, List<Pair<PipelineConfig, PipelineConfigs>>> packageUsageInPipelines = getPluggableSCMMaterialUsageInPipelines();
+        return !packageUsageInPipelines.containsKey(scmConfig.getId());
+    }
+
+    public PipelineGroups getLocal() {
+        PipelineGroups locals = new PipelineGroups();
+        for (PipelineConfigs pipelineConfigs : this) {
+            PipelineConfigs local = pipelineConfigs.getLocal();
+            if (local != null) {
+                locals.add(local);
+            }
+        }
+        return locals;
+    }
+
+    public void deleteGroup(String groupName) {
+        Iterator<PipelineConfigs> iterator = this.iterator();
+        while (iterator.hasNext()) {
+            PipelineConfigs currentGroup = iterator.next();
+            if (currentGroup.isNamed(groupName)) {
+                if (!currentGroup.isEmpty()) {
+                    throw new UnprocessableEntityException("Failed to delete group " + groupName + " because it was not empty.");
+                }
+                iterator.remove();
+                break;
+            }
+        }
+    }
+}

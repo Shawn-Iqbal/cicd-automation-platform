@@ -1,0 +1,67 @@
+/*
+ * Copyright Thoughtworks, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package com.thoughtworks.go.util;
+
+import java.util.function.Supplier;
+
+public final class ExceptionUtils {
+    private ExceptionUtils() {}
+
+    public static RuntimeException bomb(String msg) {
+        throw new RuntimeException(msg);
+    }
+
+    public static RuntimeException bomb(Exception e) {
+        throw e instanceof RuntimeException rt ? rt : new RuntimeException(e.getMessage(), e);
+    }
+
+    public static RuntimeException bomb(String msg, Exception e) {
+        throw new RuntimeException(msg, e);
+    }
+
+    public static void bombIfNull(Object o, String msg) {
+        bombIf(o == null, msg);
+    }
+
+    public static void bombIfNull(Object o, Supplier<String> msg) {
+        bombIf(o == null, msg);
+    }
+
+    public static void bombIf(boolean check, String msg) {
+        if (check) {
+            throw bomb(msg);
+        }
+    }
+
+    public static void bombIf(boolean check, Supplier<String> msg) {
+        if (check) {
+            throw bomb(msg.get());
+        }
+    }
+
+    public static void bombUnless(boolean check, String msg) {
+        bombIf(!check, msg);
+    }
+
+    public static void bombUnless(boolean check, Supplier<String> msg) {
+        bombIf(!check, msg);
+    }
+
+    public static String messageOf(Throwable t) {
+        String message = t.getMessage();
+        return message == null || message.isEmpty() ? t.getClass().toString() : message;
+    }
+}

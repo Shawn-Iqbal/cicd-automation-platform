@@ -1,0 +1,257 @@
+/*
+ * Copyright Thoughtworks, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package com.thoughtworks.go.domain;
+
+import com.google.gson.annotations.Expose;
+import com.thoughtworks.go.util.UrlUtil;
+import com.thoughtworks.go.util.command.EnvironmentVariableContext;
+
+import java.io.Serializable;
+import java.util.Objects;
+
+public class JobIdentifier implements Serializable, LocatableEntity {
+    @Expose
+    private String pipelineName;
+    @Expose
+    private int pipelineCounter;
+    @Expose
+    private String pipelineLabel;
+    @Expose
+    private String stageName;
+    @Expose
+    private String buildName;
+
+    @Expose
+    private long buildId;
+    @Expose
+    private String stageCounter;
+    public static final String LATEST = "latest";
+    @Expose
+    private Integer rerunOfCounter;
+
+    public JobIdentifier() {}
+
+    public JobIdentifier(Pipeline pipeline, Stage stage, JobInstance jobInstance) {
+        this(pipeline.getName(), pipeline.getCounter(), pipeline.getLabel(), stage.getName(), String.valueOf(stage.getCounter()), jobInstance.getName(), jobInstance.getId());
+    }
+
+    public JobIdentifier(StageIdentifier stage, JobInstance job) {
+        this(stage.getPipelineName(), stage.getPipelineCounter(), stage.getPipelineLabel(), stage.getStageName(), stage.getStageCounter(), job.getName(), job.getId());
+    }
+
+    public JobIdentifier(StageIdentifier stage, String jobName) {
+        this(stage.getPipelineName(), stage.getPipelineCounter(), stage.getPipelineLabel(), stage.getStageName(), stage.getStageCounter(), jobName, 0L);
+    }
+
+    public JobIdentifier(StageIdentifier stage, String jobName, long jobId) {
+        this(stage.getPipelineName(), stage.getPipelineCounter(), stage.getPipelineLabel(), stage.getStageName(), stage.getStageCounter(), jobName, jobId);
+    }
+
+    public JobIdentifier(String pipelineName, int pipelineCounter, String pipelineLabel, String stageName, String stageCounter, String jobName) {
+        this(pipelineName, pipelineCounter, pipelineLabel, stageName, stageCounter, jobName, -1L);
+    }
+
+    public JobIdentifier(String pipelineName, int pipelineCounter, String pipelineLabel, String stageName, String stageCounter, String buildName, long buildId) {
+        this.pipelineName = pipelineName;
+        this.pipelineCounter = pipelineCounter;
+        this.pipelineLabel = pipelineLabel;
+        this.stageName = stageName;
+        this.stageCounter = stageCounter;
+        this.buildName = buildName;
+        this.buildId = buildId;
+    }
+
+    public void setPipelineName(String pipelineName) {
+        this.pipelineName = pipelineName;
+    }
+
+    public void setPipelineLabel(String pipelineLabel) {
+        this.pipelineLabel = pipelineLabel;
+    }
+
+    public void setBuildName(String buildName) {
+        this.buildName = buildName;
+    }
+
+    public void setStageCounter(String stageCounter) {
+        this.stageCounter = stageCounter;
+    }
+
+    public String getPipelineName() {
+        return pipelineName;
+    }
+
+    public String getPipelineLabel() {
+        return pipelineLabel;
+    }
+
+    public String getStageName() {
+        return stageName;
+    }
+
+    public String getStageCounter() {
+        return stageCounter;
+    }
+
+    public void setStageName(String stageName) {
+        this.stageName = stageName;
+    }
+
+    public String getBuildName() {
+        return buildName;
+    }
+
+    public long getBuildId() {
+        return buildId;
+    }
+
+    public void setBuildId(long buildId) {
+        this.buildId = buildId;
+    }
+
+    @Override
+    public String toString() {
+        return String.format("JobIdentifier[%s, %s, %s, %s, %s, %s, %s]", pipelineName, pipelineCounter, pipelineLabel,
+                stageName, stageCounter, buildName, buildId);
+    }
+
+    public String toFullString() {
+        return "Job [" + buildLocator() + "/" + getBuildId() + "]";
+    }
+
+    @Override
+    public boolean equals(Object o) {
+        if (this == o) {
+            return true;
+        }
+        if (o == null || getClass() != o.getClass()) {
+            return false;
+        }
+
+        JobIdentifier that = (JobIdentifier) o;
+
+        return Objects.equals(buildId, that.buildId) &&
+            Objects.equals(buildName, that.buildName) &&
+            pipelineCounter == that.pipelineCounter &&
+            Objects.equals(pipelineLabel, that.pipelineLabel) &&
+            Objects.equals(pipelineName, that.pipelineName) &&
+            Objects.equals(stageCounter, that.stageCounter) &&
+            Objects.equals(stageName, that.stageName);
+    }
+
+    @Override
+    public int hashCode() {
+        int result;
+        result = pipelineName != null ? pipelineName.hashCode() : 0;
+        result = 31 * result + (pipelineLabel != null ? pipelineLabel.hashCode() : 0);
+        result = 31 * result + (stageName != null ? stageName.hashCode() : 0);
+        result = 31 * result + (buildName != null ? buildName.hashCode() : 0);
+        result = 31 * result + Long.hashCode(buildId);
+        result = 31 * result + (stageCounter != null ? stageCounter.hashCode() : 0);
+        result = 31 * result + Integer.hashCode(pipelineCounter);
+        return result;
+    }
+
+    public String buildLocator() {
+        //TODO: the encoding logic should be moved to presentation layer
+        return UrlUtil.encodeInUtf8(stageLocator() + "/" + buildName);
+    }
+
+    private String stageLocator() {
+        return getStageIdentifier().stageLocatorByLabelOrCounter();
+    }
+
+    public String buildLocatorForDisplay() {
+        return getStageIdentifier().stageLocatorForDisplay() + "/" + buildName;
+    }
+
+    public String propertyLocator(String propertyName) {
+        return UrlUtil.encodeInUtf8(stageLocator() + "/" + buildName + "/" + propertyName);
+    }
+
+    public String artifactLocator(String filePath) {
+        //TODO: we should make sure data is valid at the beginning instead of fixing it here
+        if (filePath.startsWith("/")) {
+            filePath = filePath.substring(1);
+        }
+        return UrlUtil.encodeInUtf8(stageLocator() + "/" + buildName + "/" + filePath);
+    }
+
+    public StageIdentifier getStageIdentifier() {
+        return new StageIdentifier(pipelineName, pipelineCounter, pipelineLabel, stageName,
+                stageCounter);
+    }
+
+    public String ccProjectName() {
+        return String.format("%s :: %s :: %s", getPipelineName(), getStageName(), getBuildName());
+    }
+
+    public String webUrl() {
+        return "tab/build/detail/" + buildLocator();
+    }
+
+    public JobConfigIdentifier jobConfigIdentifier() {
+        return new JobConfigIdentifier(pipelineName, stageName, buildName);
+    }
+
+    public int getPipelineCounter() {
+        return pipelineCounter;
+    }
+
+    public void setPipelineCounter(int pipelineCounter) {
+        this.pipelineCounter = pipelineCounter;
+    }
+
+    public boolean isSameStageConfig(JobIdentifier other) {
+        return getPipelineName().equalsIgnoreCase(other.getPipelineName())
+                && getStageName().equalsIgnoreCase(other.getStageName());
+
+    }
+
+    public void populateEnvironmentVariables(EnvironmentVariableContext environmentVariableContext) {
+        environmentVariableContext.setProperty("GO_PIPELINE_NAME", getPipelineName(), false);
+        environmentVariableContext.setProperty("GO_PIPELINE_COUNTER", String.valueOf(getPipelineCounter()), false);
+        environmentVariableContext.setProperty("GO_PIPELINE_LABEL", getPipelineLabel(), false);
+        environmentVariableContext.setProperty("GO_STAGE_NAME", getStageName(), false);
+        environmentVariableContext.setProperty("GO_STAGE_COUNTER", getStageCounter(), false);
+        if (getRerunOfCounter() != null) {
+            environmentVariableContext.setProperty("GO_RERUN_OF_STAGE_COUNTER", String.valueOf(getRerunOfCounter()), false);
+        }
+        environmentVariableContext.setProperty("GO_JOB_NAME", getBuildName(), false);
+    }
+
+    public String asURN() {
+        return String.format("urn:x-go.studios.thoughtworks.com:job-id:%s:%s:%s:%s:%s", pipelineName, pipelineCounter, stageName, stageCounter, buildName);
+    }
+
+    public Integer getRerunOfCounter() {
+        return rerunOfCounter;
+    }
+
+    public void setRerunOfCounter(Integer rerunOfCounter) {
+        this.rerunOfCounter = rerunOfCounter;
+    }
+
+    @Override
+    public String entityLocator() {
+        return buildLocator();
+    }
+
+    @Override
+    public long getId() {
+        return getBuildId();
+    }
+}

@@ -1,0 +1,195 @@
+/*
+ * Copyright Thoughtworks, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package com.thoughtworks.go.remote.work;
+
+import com.thoughtworks.go.config.ArtifactStores;
+import com.thoughtworks.go.config.SecretParamAware;
+import com.thoughtworks.go.config.SecretParams;
+import com.thoughtworks.go.config.materials.PackageMaterial;
+import com.thoughtworks.go.config.materials.PluggableSCMMaterial;
+import com.thoughtworks.go.domain.*;
+import com.thoughtworks.go.domain.buildcause.BuildCause;
+import com.thoughtworks.go.domain.builder.Builder;
+import com.thoughtworks.go.domain.materials.Material;
+import com.thoughtworks.go.domain.materials.Modification;
+import com.thoughtworks.go.util.command.EnvironmentVariableContext;
+
+import java.io.File;
+import java.io.Serializable;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
+
+import static java.util.stream.StreamSupport.stream;
+
+public class BuildAssignment implements Serializable, SecretParamAware {
+    private final boolean fetchMaterials;
+    private final boolean cleanWorkingDirectory;
+    private final List<Builder> builders;
+    private final List<ArtifactPlan> artifactPlans;
+    private final ArtifactStores artifactStores;
+    private final File buildWorkingDirectory;
+    private final JobIdentifier jobIdentifier;
+    private final EnvironmentVariableContext initialContext = new EnvironmentVariableContext();
+    private final MaterialRevisions materialRevisions = new MaterialRevisions();
+    private final String approver;
+
+    private BuildAssignment(BuildCause buildCause, File buildWorkingDirectory, List<Builder> builder, JobIdentifier jobIdentifier,
+                            boolean fetchMaterials, boolean cleanWorkingDirectory, List<ArtifactPlan> artifactPlans,
+                            ArtifactStores artifactStores) {
+        this.buildWorkingDirectory = buildWorkingDirectory;
+        this.builders = builder;
+        this.jobIdentifier = jobIdentifier;
+        this.fetchMaterials = fetchMaterials;
+        this.cleanWorkingDirectory = cleanWorkingDirectory;
+        this.artifactPlans = artifactPlans;
+        this.artifactStores = artifactStores;
+        for (MaterialRevision materialRevision : buildCause.getMaterialRevisions()) {
+            List<Modification> modifications = new ArrayList<>();
+            for (Modification modification : materialRevision.getModifications()) {
+                modifications.add(new Modification(modification, false));
+            }
+            materialRevisions.addRevision(new MaterialRevision(materialRevision.getMaterial(), materialRevision.isChanged(), modifications));
+        }
+        approver = buildCause.getApprover();
+    }
+
+    @Override
+    public String toString() {
+        return "BuildAssignment{" +
+                "jobIdentifier=" + jobIdentifier +
+                ", materialRevisions=" + materialRevisions +
+                ", approver='" + approver + '\'' +
+                '}';
+    }
+
+    public static BuildAssignment create(JobPlan plan, BuildCause buildCause, List<Builder> builders, File buildWorkingDirectory, EnvironmentVariableContext contextFromEnvironment, ArtifactStores artifactStores) {
+        BuildAssignment buildAssignment = new BuildAssignment(buildCause, buildWorkingDirectory, builders, plan.getIdentifier(), plan.shouldFetchMaterials(),
+                plan.shouldCleanWorkingDir(), plan.getArtifactPlans(), artifactStores);
+
+        if (contextFromEnvironment != null) {
+            buildAssignment.initialEnvironmentVariableContext().addAll(contextFromEnvironment);
+        }
+
+        buildAssignment.initialEnvironmentVariableContext().setProperty("GO_TRIGGER_USER", buildAssignment.getBuildApprover(), false);
+        buildAssignment.getJobIdentifier().populateEnvironmentVariables(buildAssignment.initialEnvironmentVariableContext());
+        buildAssignment.materialRevisions().populateEnvironmentVariables(buildAssignment.initialEnvironmentVariableContext(), buildWorkingDirectory);
+        plan.applyTo(buildAssignment.initialEnvironmentVariableContext());
+        return buildAssignment;
+    }
+
+    public MaterialRevisions materialRevisions() {
+        return materialRevisions;
+    }
+
+
+    public File getWorkingDirectory() {
+        return buildWorkingDirectory;
+    }
+
+    public List<Builder> getBuilders() {
+        return builders;
+    }
+
+    public EnvironmentVariableContext initialEnvironmentVariableContext() {
+        return initialContext;
+    }
+
+    public String getBuildApprover() {
+        return approver;
+    }
+
+    public JobIdentifier getJobIdentifier() {
+        return jobIdentifier;
+    }
+
+    public boolean shouldFetchMaterials() {
+        return fetchMaterials;
+    }
+
+    public boolean shouldCleanWorkingDir() {
+        return cleanWorkingDirectory;
+    }
+
+    public List<ArtifactPlan> getArtifactPlans() {
+        return artifactPlans;
+    }
+
+    public ArtifactStores getArtifactStores() {
+        return artifactStores;
+    }
+
+    @Override
+    public boolean equals(Object o) {
+        if (this == o) {
+            return true;
+        }
+        return o instanceof BuildAssignment that &&
+            fetchMaterials == that.fetchMaterials &&
+            cleanWorkingDirectory == that.cleanWorkingDirectory &&
+            Objects.equals(builders, that.builders) &&
+            Objects.equals(artifactPlans, that.artifactPlans) &&
+            Objects.equals(artifactStores, that.artifactStores) &&
+            Objects.equals(buildWorkingDirectory, that.buildWorkingDirectory) &&
+            Objects.equals(jobIdentifier, that.jobIdentifier) &&
+            initialContext.equals(that.initialContext) &&
+            materialRevisions.equals(that.materialRevisions) &&
+            Objects.equals(approver, that.approver);
+
+    }
+
+    @Override
+    public int hashCode() {
+        int result = fetchMaterials ? 1 : 0;
+        result = 31 * result + (cleanWorkingDirectory ? 1 : 0);
+        result = 31 * result + (builders != null ? builders.hashCode() : 0);
+        result = 31 * result + (artifactPlans != null ? artifactPlans.hashCode() : 0);
+        result = 31 * result + (artifactStores != null ? artifactStores.hashCode() : 0);
+        result = 31 * result + (buildWorkingDirectory != null ? buildWorkingDirectory.hashCode() : 0);
+        result = 31 * result + (jobIdentifier != null ? jobIdentifier.hashCode() : 0);
+        result = 31 * result + initialContext.hashCode();
+        result = 31 * result + materialRevisions.hashCode();
+        result = 31 * result + (approver != null ? approver.hashCode() : 0);
+        return result;
+    }
+
+    @Override
+    public boolean hasSecretParams() {
+        return !SecretParams.union(secretParamsInEnvironmentVariables(), secretParamsInMaterials()).isEmpty();
+    }
+
+    @Override
+    public SecretParams getSecretParams() {
+        return SecretParams.union(secretParamsInEnvironmentVariables(), secretParamsInMaterials());
+    }
+
+    private SecretParams secretParamsInEnvironmentVariables() {
+        return this.initialEnvironmentVariableContext().getSecretParams()
+                .stream()
+                .collect(SecretParams.toSecretParams());
+    }
+
+    private SecretParams secretParamsInMaterials() {
+        final List<Material> materials = stream(this.materialRevisions().spliterator(), true)
+                .map(MaterialRevision::getMaterial).toList();
+
+        return materials.stream()
+                .filter(material -> material instanceof SecretParamAware && !(material instanceof PluggableSCMMaterial || material instanceof PackageMaterial))
+                .filter(material -> ((SecretParamAware) material).hasSecretParams())
+                .map(material -> ((SecretParamAware) material).getSecretParams())
+                .collect(SecretParams.toFlatSecretParams());
+    }
+}
